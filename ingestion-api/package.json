@@ -1,0 +1,19 @@
+{
+  "name": "wq-ingestion-api",
+  "version": "1.0.0",
+  "description": "Smart Water Quality Monitoring — Ingestion & API Service (Local Dev)",
+  "main": "src/index.js",
+  "scripts": {
+    "start": "node src/index.js",
+    "dev": "node --watch src/index.js"
+  },
+  "dependencies": {
+    "express": "^4.21.0",
+    "cors": "^2.8.5",
+    "mqtt": "^5.10.0",
+    "aedes": "^0.51.0",
+    "ajv": "^8.17.0",
+    "ws": "^8.18.0",
+    "dotenv": "^16.4.0"
+  }
+}
