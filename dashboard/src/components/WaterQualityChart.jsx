@@ -1,10 +1,37 @@
 'use client';
-import { useEffect, useRef } from 'react';
+import { useEffect, useRef, useMemo } from 'react';
 
-export default function WaterQualityChart({ data, timerange, onTimerangeChange }) {
+export default function WaterQualityChart({ data, timerange, onTimerangeChange, sensors = [], selectedNode = 'all', onNodeSelect }) {
   const chartRef = useRef(null);
   const echartsRef = useRef(null);
   const chartInstance = useRef(null);
+
+  const processedData = useMemo(() => {
+    if (!data || data.length === 0) return [];
+    
+    if (selectedNode !== 'all') {
+      return data.filter(d => d.sensor_id === selectedNode).sort((a,b) => new Date(a.time) - new Date(b.time));
+    }
+
+    // Aggregation for 'all' viewport averaging records into neat time buckets
+    const grouped = {};
+    data.forEach(d => {
+       const ms = new Date(d.time).getTime();
+       const bucket = ms - (ms % (60 * 1000)); // 1-minute buckets
+       if (!grouped[bucket]) grouped[bucket] = { time: bucket, ph: 0, turbidity: 0, dissolved_oxygen: 0, count: 0 };
+       grouped[bucket].ph += d.ph;
+       grouped[bucket].turbidity += d.turbidity;
+       grouped[bucket].dissolved_oxygen += d.dissolved_oxygen;
+       grouped[bucket].count += 1;
+    });
+
+    return Object.values(grouped).map(g => ({
+       time: new Date(g.time).toISOString(),
+       ph: g.ph / g.count,
+       turbidity: g.turbidity / g.count,
+       dissolved_oxygen: g.dissolved_oxygen / g.count
+    })).sort((a,b) => new Date(a.time) - new Date(b.time));
+  }, [data, selectedNode]);
 
   useEffect(() => {
     import('echarts').then((echarts) => {
@@ -13,7 +40,7 @@ export default function WaterQualityChart({ data, timerange, onTimerangeChange }
         chartInstance.current = echarts.init(chartRef.current, null, { renderer: 'canvas' });
         window.addEventListener('resize', () => chartInstance.current?.resize());
       }
-      updateChart();
+      updateChart(processedData);
     });
 
     return () => {
@@ -22,184 +49,154 @@ export default function WaterQualityChart({ data, timerange, onTimerangeChange }
     };
   }, []);
 
+  // Debounced chart updates prevent flickering
   useEffect(() => {
-    updateChart();
-  }, [data]);
+    const timeoutId = setTimeout(() => {
+      updateChart(processedData);
+    }, 150);
+    return () => clearTimeout(timeoutId);
+  }, [processedData]);
 
-  function updateChart() {
-    if (!chartInstance.current || !data || data.length === 0) return;
+  function updateChart(chartData) {
+    if (!chartInstance.current || !chartData || chartData.length === 0) return;
 
-    const sorted = data;
-    const times = sorted.map((d) =>
-      new Date(d.time).toLocaleTimeString('en-IN', {
-        hour: '2-digit', minute: '2-digit', second: '2-digit',
-      })
-    );
-    const phData = sorted.map((d) => d.ph);
-    const turbData = sorted.map((d) => d.turbidity);
-    const doData = sorted.map((d) => d.dissolved_oxygen);
+    const phSeries = chartData.map(d => [new Date(d.time).getTime(), parseFloat(d.ph.toFixed(2))]);
+    const doSeries = chartData.map(d => [new Date(d.time).getTime(), parseFloat(d.dissolved_oxygen.toFixed(2))]);
+    const turbSeries = chartData.map(d => [new Date(d.time).getTime(), parseFloat(d.turbidity.toFixed(2))]);
 
     const option = {
       backgroundColor: 'transparent',
-      animation: false, // minimalist SaaS usually has subtle or no animation
+      animation: false,
       tooltip: {
-        trigger: 'axis',
-        backgroundColor: '#111827',
-        borderColor: '#1F2937',
-        borderWidth: 1,
-        textStyle: { color: '#E5E7EB', fontFamily: 'Inter', fontSize: 12 },
-        axisPointer: { type: 'line', lineStyle: { color: '#374151', type: 'solid' } },
-        formatter: (params) => {
-          let html = `<div style="margin-bottom: 4px; font-weight: 600; color: #9CA3AF;">${params[0].axisValue}</div>`;
-          params.forEach((param) => {
-            const val = parseFloat(param.value || 0).toFixed(2);
-            let insight = '';
-            
-            if (param.seriesName === 'pH') {
-              insight = (val < 6.5 || val > 8.5) ? ' (Anomaly)' : ' (Normal)';
-            } else if (param.seriesName === 'Turbidity') {
-              insight = val > 5 ? ' (Above Baseline)' : ' (Normal)';
-            } else if (param.seriesName === 'DO') {
-              insight = val < 4 ? ' (Hypoxic)' : ' (Healthy)';
-            }
-
-            html += `
-              <div style="display: flex; justify-content: space-between; gap: 16px; margin-top: 4px;">
-                <span style="color: ${param.color}; display: flex; align-items: center; gap: 6px;">
-                  <span style="width: 8px; height: 8px; border-radius: 50%; background: ${param.color};"></span>
-                  ${param.seriesName}
-                </span>
-                <span>
-                  <span style="font-weight: 600;">${val}</span>
-                  <span style="color: #6B7280; font-size: 11px;">${insight}</span>
-                </span>
-              </div>
-            `;
-          });
-          return html;
-        },
+        trigger: "axis",
+        backgroundColor: "#111827",
+        borderColor: "#374151",
+        textStyle: { color: "#E5E7EB", fontFamily: 'Inter' }
       },
       legend: {
-        top: 0,
-        textStyle: { color: '#9CA3AF', fontFamily: 'Inter', fontSize: 12, fontWeight: 500 },
-        itemGap: 24,
-        icon: 'circle',
-        itemWidth: 8,
-        itemHeight: 8,
+        data: ["pH", "DO", "Turbidity"],
+        textStyle: { color: "#9CA3AF" },
+        top: 0
       },
-      grid: {
-        left: '2%',
-        right: '2%',
-        bottom: '8%',
-        top: '12%',
-        containLabel: true,
-      },
-      dataZoom: [
-        {
-          type: 'inside',
-          start: 0,
-          end: 100,
-        },
-        {
-          start: 0,
-          end: 100,
-          handleIcon: 'path://M10.7,11.9v-1.3H9.3v1.3c-4.9,0.3-8.8,4.4-8.8,9.4c0,5,3.9,9.1,8.8,9.4v1.3h1.3v-1.3c4.9-0.3,8.8-4.4,8.8-9.4C19.5,16.3,15.6,12.2,10.7,11.9z M13.3,24.4H6.7V23h6.6V24.4z M13.3,19.6H6.7v-1.4h6.6V19.6z',
-          handleSize: '80%',
-          handleStyle: { color: '#4B5563', shadowBlur: 3, shadowColor: 'rgba(0, 0, 0, 0.6)', shadowOffsetX: 2, shadowOffsetY: 2 },
-          textStyle: { color: '#9CA3AF' },
-          borderColor: 'transparent',
-          backgroundColor: 'rgba(31, 41, 55, 0.1)',
-          dataBackground: {
-            lineStyle: { opacity: 0.1, color: '#9CA3AF' },
-            areaStyle: { opacity: 0.1, color: '#9CA3AF' }
-          },
-          selectedDataBackground: {
-            lineStyle: { opacity: 0.8, color: '#3B82F6' },
-            areaStyle: { opacity: 0.2, color: '#3B82F6' }
-          },
-          fillerColor: 'rgba(59, 130, 246, 0.15)',
-          bottom: '1%'
-        }
-      ],
+      grid: { left: '3%', right: '3%', bottom: '15%', top: '15%', containLabel: true },
       xAxis: {
-        type: 'category',
-        data: times,
-        axisLine: { lineStyle: { color: '#1F2937' } },
-        axisLabel: { color: '#6B7280', fontSize: 10, rotate: 0, align: 'center', interval: Math.floor(times.length / 6) },
-        axisTick: { show: false },
+        type: "time",
+        axisLabel: { color: "#9CA3AF", fontSize: 10 },
         splitLine: { show: false },
+        axisLine: { lineStyle: { color: '#1F2937' } }
       },
       yAxis: [
         {
-          type: 'value',
-          name: 'pH / DO',
-          nameTextStyle: { color: '#6B7280', align: 'right', padding: [0, 8, 0, 0] },
-          min: 0,
-          max: 14,
-          axisLine: { show: false },
-          axisLabel: { color: '#6B7280', fontSize: 10 },
-          splitLine: { lineStyle: { color: '#1F2937', type: 'dashed' } },
+          type: "value",
+          name: "pH / DO",
+          nameTextStyle: { color: '#6B7280', padding: [0, 8, 0, 0] },
+          axisLabel: { color: "#9CA3AF" },
+          splitLine: { lineStyle: { color: '#1F2937', type: 'dashed' } }
         },
         {
-          type: 'value',
-          name: 'Turbidity (NTU)',
-          nameTextStyle: { color: '#6B7280', align: 'left', padding: [0, 0, 0, 8] },
-          axisLine: { show: false },
-          axisLabel: { show: true, color: '#6B7280', fontSize: 10 },
-          splitLine: { show: false },
-        },
+          type: "value",
+          name: "Turbidity",
+          nameTextStyle: { color: '#6B7280', padding: [0, 0, 0, 8] },
+          axisLabel: { color: "#9CA3AF" },
+          splitLine: { show: false }
+        }
+      ],
+      dataZoom: [
+        { type: "inside" },
+        { 
+          type: "slider",
+          borderColor: 'transparent',
+          backgroundColor: '#1F2937',
+          fillerColor: 'rgba(59, 130, 246, 0.2)',
+          textStyle: { color: '#9CA3AF' },
+          bottom: '2%',
+          handleStyle: { color: '#4B5563' }
+        }
       ],
       series: [
         {
-          name: 'pH',
-          type: 'line',
-          data: phData,
-          yAxisIndex: 0,
+          name: "pH",
+          type: "line",
           smooth: true,
-          showSymbol: false,
-          lineStyle: { width: 1.5, color: '#3B82F6' },
+          data: phSeries,
+          lineStyle: { width: 2, color: '#3B82F6' },
           itemStyle: { color: '#3B82F6' },
+          showSymbol: false
         },
         {
-          name: 'Turbidity',
-          type: 'line',
-          data: turbData,
-          yAxisIndex: 1, // hidden axis
+          name: "DO",
+          type: "line",
           smooth: true,
-          showSymbol: false,
-          lineStyle: { width: 1.5, color: '#F59E0B' },
-          itemStyle: { color: '#F59E0B' },
-        },
-        {
-          name: 'DO',
-          type: 'line',
-          data: doData,
-          yAxisIndex: 0,
-          smooth: true,
-          showSymbol: false,
-          lineStyle: { width: 1.5, color: '#22C55E' },
+          data: doSeries,
+          lineStyle: { width: 2, color: '#22C55E' },
           itemStyle: { color: '#22C55E' },
+          showSymbol: false
         },
-      ],
+        {
+          name: "Turbidity",
+          type: "line",
+          yAxisIndex: 1,
+          smooth: true,
+          data: turbSeries,
+          lineStyle: { width: 2, color: '#F59E0B' },
+          itemStyle: { color: '#F59E0B' },
+          showSymbol: false
+        }
+      ]
     };
 
-    chartInstance.current.setOption(option, true);
+    // NOTE: false here is crucial to preserve bounding state + zoom tracking!
+    chartInstance.current.setOption(option, { notMerge: false });
   }
 
   const ranges = ['1h', '6h', '24h', '7d'];
 
   return (
     <div className="card" style={{ flex: 1, display: 'flex', flexDirection: 'column' }}>
-      <div className="card-header">
-        <span className="card-title">Trend Chart</span>
-        <div className="timerange-selector">
-          {ranges.map((r) => (
+      <div className="card-header" style={{ display: 'flex', flexDirection: 'column', gap: '16px', paddingBottom: '16px' }}>
+        <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
+          <span className="card-title">Trend Chart</span>
+          <div className="timerange-selector">
+            {ranges.map((r) => (
+              <button
+                key={r}
+                className={`timerange-btn ${timerange === r ? 'active' : ''}`}
+                onClick={() => onTimerangeChange(r)}
+              >
+                {r}
+              </button>
+            ))}
+          </div>
+        </div>
+        
+        {/* Node Selector Tab Bar */}
+        <div style={{ display: 'flex', gap: '8px', overflowX: 'auto', paddingBottom: '4px', scrollbarWidth: 'none' }}>
+          <button 
+            style={{ 
+              padding: '6px 14px', borderRadius: '6px', fontSize: '13px', fontWeight: 600, whiteSpace: 'nowrap',
+              background: selectedNode === 'all' ? '#1F2937' : 'transparent',
+              color: selectedNode === 'all' ? '#FFFFFF' : '#9CA3AF',
+              border: '1px solid', borderColor: selectedNode === 'all' ? '#374151' : 'transparent',
+              cursor: 'pointer', transition: 'all 0.2s', letterSpacing: '0.02em'
+            }}
+            onClick={() => onNodeSelect('all')}
+          >
+            All Nodes
+          </button>
+          
+          {sensors && sensors.map((node) => (
             <button
-              key={r}
-              className={`timerange-btn ${timerange === r ? 'active' : ''}`}
-              onClick={() => onTimerangeChange(r)}
+              key={node.sensor_id}
+              style={{
+                padding: '6px 14px', borderRadius: '6px', fontSize: '13px', fontWeight: 600, whiteSpace: 'nowrap',
+                background: selectedNode === node.sensor_id ? '#1F2937' : 'transparent',
+                color: selectedNode === node.sensor_id ? '#FFFFFF' : '#9CA3AF',
+                border: '1px solid', borderColor: selectedNode === node.sensor_id ? '#374151' : 'transparent',
+                cursor: 'pointer', transition: 'all 0.2s', letterSpacing: '0.02em', textTransform: 'capitalize'
+              }}
+              onClick={() => onNodeSelect(node.sensor_id)}
             >
-              {r}
+              {node.sensor_id.replace(/_/g, ' ')}
             </button>
           ))}
         </div>

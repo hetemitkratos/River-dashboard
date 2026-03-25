@@ -3,15 +3,21 @@ import { useMemo } from 'react';
 
 export default function RootCausePanel({ latestReadings }) {
   // Find highest severity event that has a matching root cause
-  const activeCause = useMemo(() => {
+  const { activeCause, lastUpdated } = useMemo(() => {
+    if (!latestReadings) return { activeCause: null, lastUpdated: null };
     const readings = Object.values(latestReadings);
     let topEvent = null;
     let causeData = null;
     let maxSeverity = 0;
+    let maxTime = 0;
 
     const severityMap = { LOW: 1, MODERATE: 2, HIGH: 3, CRITICAL: 4 };
 
     for (const r of readings) {
+      if (r.timestamp) {
+         const t = new Date(r.timestamp).getTime();
+         if (t > maxTime) maxTime = t;
+      }
       if (r.event && r.rootCause) {
         const sev = severityMap[r.event.severity] || 0;
         if (sev > maxSeverity) {
@@ -22,18 +28,19 @@ export default function RootCausePanel({ latestReadings }) {
       }
     }
     
-    if (!topEvent || !causeData) return null;
-    return { event: topEvent, cause: causeData };
+    if (!topEvent || !causeData) return { activeCause: null, lastUpdated: maxTime };
+    return { activeCause: { event: topEvent, cause: causeData }, lastUpdated: maxTime };
   }, [latestReadings]);
 
   if (!activeCause) {
     return (
       <div className="card" style={{ flex: 1, display: 'flex', flexDirection: 'column', opacity: 0.6 }}>
-        <div className="card-header">
+        <div className="card-header" style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
           <span className="card-title">Root Cause Analysis</span>
+          {lastUpdated && <span style={{ fontSize: '11px', color: '#6B7280', fontWeight: 'normal' }}>Updated {new Date(lastUpdated).toLocaleTimeString()}</span>}
         </div>
-        <div style={{ flex: 1, display: 'flex', alignItems: 'center', justifyContent: 'center', color: '#6B7280', fontSize: '13px' }}>
-          No anomaly detected. System functioning within normal bounds.
+        <div style={{ flex: 1, display: 'flex', alignItems: 'center', justifyContent: 'center', color: '#6B7280', fontSize: '13px', textAlign: 'center', padding: '0 16px' }}>
+          {lastUpdated ? "No anomaly detected. System functioning within normal bounds." : "Awaiting Telemetry..."}
         </div>
       </div>
     );
@@ -44,8 +51,9 @@ export default function RootCausePanel({ latestReadings }) {
 
   return (
     <div className="card" style={{ display: 'flex', flexDirection: 'column', borderLeft: `3px solid ${color}` }}>
-      <div className="card-header" style={{ marginBottom: '12px' }}>
+      <div className="card-header" style={{ marginBottom: '12px', display: 'flex', justifyContent: 'space-between', alignItems: 'flex-start' }}>
         <span className="card-title">Root Cause Analysis</span>
+        {lastUpdated && <span style={{ fontSize: '11px', color: '#6B7280', fontWeight: 'normal' }}>Updated {new Date(lastUpdated).toLocaleTimeString()}</span>}
       </div>
 
       <div style={{ color: '#E5E7EB', fontWeight: 500, fontSize: '14px', marginBottom: '12px', lineHeight: 1.4 }}>

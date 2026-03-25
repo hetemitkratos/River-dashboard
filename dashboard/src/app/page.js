@@ -25,6 +25,7 @@ export default function Dashboard() {
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState(null);
   const [latestReadings, setLatestReadings] = useState({});
+  const [selectedNode, setSelectedNode] = useState('all');
   
   const { connected, lastReading, alerts: wsAlerts } = useWebSocket();
 
@@ -121,7 +122,14 @@ export default function Dashboard() {
       <div className="main-content-grid">
         {/* LEFT (70%) — CORE ANALYTICS (Trend + Map) */}
         <div className="stacked-panel">
-          <WaterQualityChart data={waterQuality} timerange={timerange} onTimerangeChange={setTimerange} />
+          <WaterQualityChart 
+            data={waterQuality} 
+            timerange={timerange} 
+            onTimerangeChange={setTimerange} 
+            sensors={sensors}
+            selectedNode={selectedNode}
+            onNodeSelect={setSelectedNode}
+          />
           
           {/* Map wrapper to bound its height similarly to Chart or nicely fit */}
           <div className="card" style={{ flex: 1, minHeight: '380px', display: 'flex', flexDirection: 'column' }}>
@@ -129,7 +137,11 @@ export default function Dashboard() {
               <span className="card-title">Sensor Topology</span>
             </div>
             <div style={{ flex: 1, borderRadius: '6px', overflow: 'hidden' }}>
-              <RiverMap sensors={sensors} />
+              <RiverMap 
+                sensors={sensors} 
+                selectedNode={selectedNode}
+                onNodeSelect={setSelectedNode}
+              />
             </div>
           </div>
         </div>

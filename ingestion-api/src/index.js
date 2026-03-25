@@ -337,61 +337,47 @@ async function processReading(payload) {
     details: { bis: compliance.bis, cpcb: compliance.cpcb },
   });
 
-  // 10. Alert generation — typed alerts with dedup
+  // 10. Alert Quality Control (Phase 5) & Cross-Module Consistency (Phase 2)
+  
+  // Consistency Guard (Phase 2)
+  if (event && event.type === "POLLUTION" && wqi.score > 80) {
+     console.warn("\n🚨 [CONSISTENCY GUARD] Inconsistency flagged! POLLUTION event detected but WQI indicates GOOD health.", {
+       sensor: payload.sensor_id,
+       event: event.type,
+       wqi: wqi.score
+     });
+  }
 
-  // 10a. Compliance alert
-  if (compliance.overallStatus !== "SAFE") {
-    const isDup = await isDuplicateAlert(payload.sensor_id, compliance.overallStatus, "compliance");
+  // Calculate generic severity strictly bound to Phase 1 WQI levels
+  let alertSeverity = "INFO";
+  if (wqi.score < 50) alertSeverity = "CRITICAL";
+  else if (wqi.score <= 70) alertSeverity = "WARNING";
+
+  // 10a. Event Alert Generation
+  if (event) {
+    const isDup = await isDuplicateAlert(payload.sensor_id, event.type, "event");
     if (!isDup) {
-      const msg = `${compliance.overallStatus}: ${payload.sensor_id} — pH=${payload.pH}, Turb=${payload.turbidity}, DO=${payload.DO}, Class=${compliance.cpcb_class}`;
+      const msg = `⚠️ ${event.type}: ${rootCause ? rootCause.cause : "Significant environmental shift detected."}`;
       db.insertAlert({
         time: payload.timestamp, sensor_id: payload.sensor_id,
-        alert_type: "COMPLIANCE", severity: compliance.overallStatus,
-        parameter: "multi", value: payload.turbidity, threshold: 5, message: msg,
+        alert_type: "EVENT", severity: alertSeverity,
+        parameter: "event_engine", value: wqi.score, threshold: 50, message: msg,
       });
-      broadcast("alert", { sensor_id: payload.sensor_id, severity: compliance.overallStatus, alert_type: "COMPLIANCE", message: msg, timestamp: payload.timestamp });
+      broadcast("alert", { sensor_id: payload.sensor_id, severity: alertSeverity, alert_type: "EVENT", message: msg, timestamp: payload.timestamp });
     }
   }
 
-  // 10b. Anomaly alert
+  // 10b. Anomaly Alert Generation (ML Engine)
   if (anomalyResult.is_anomaly) {
     const isDup = await isDuplicateAlert(payload.sensor_id, "ANOMALY", anomalyResult.anomaly_type);
     if (!isDup) {
-      const msg = `ML ${anomalyResult.anomaly_type}: ${payload.sensor_id} — pH=${payload.pH}, Turb=${payload.turbidity}, DO=${payload.DO} (confidence: ${anomalyResult.confidence})`;
+      const msg = `ML ${anomalyResult.anomaly_type}: Unusual localized telemetry deviation detected across parameters.`;
       db.insertAlert({
         time: payload.timestamp, sensor_id: payload.sensor_id,
-        alert_type: "ANOMALY", severity: "WARNING", anomaly_type: anomalyResult.anomaly_type,
-        parameter: "multi", value: anomalyResult.confidence, threshold: 0.5, message: msg,
+        alert_type: "ANOMALY", severity: alertSeverity, anomaly_type: anomalyResult.anomaly_type,
+        parameter: "ml_engine", value: anomalyResult.confidence, threshold: 0.5, message: msg,
       });
-      broadcast("alert", { sensor_id: payload.sensor_id, severity: "WARNING", alert_type: "ANOMALY", anomaly_type: anomalyResult.anomaly_type, message: msg, timestamp: payload.timestamp });
-    }
-  }
-
-  // 10c. Pollution alert (from fusion)
-  if (fusion.classification === "POLLUTION_SUSPECTED") {
-    const isDup = await isDuplicateAlert(payload.sensor_id, "POLLUTION", "fusion");
-    if (!isDup) {
-      const msg = `🏭 POLLUTION: ${payload.sensor_id} — ${fusion.description}`;
-      db.insertAlert({
-        time: payload.timestamp, sensor_id: payload.sensor_id,
-        alert_type: "POLLUTION", severity: "CRITICAL",
-        parameter: "fusion", value: fusion.confidence, threshold: 0.5, message: msg,
-      });
-      broadcast("alert", { sensor_id: payload.sensor_id, severity: "CRITICAL", alert_type: "POLLUTION", message: msg, timestamp: payload.timestamp });
-    }
-  }
-
-  // 10d. Predictive alert (high risk)
-  if (prediction.risk_level === "HIGH") {
-    const isDup = await isDuplicateAlert(payload.sensor_id, "PREDICTIVE", "risk");
-    if (!isDup) {
-      const msg = `⚠️ PREDICTION: ${payload.sensor_id} — ${prediction.risk_message}`;
-      db.insertAlert({
-        time: payload.timestamp, sensor_id: payload.sensor_id,
-        alert_type: "PREDICTIVE", severity: "WARNING",
-        parameter: "prediction", value: prediction.predicted.turbidity, threshold: 50, message: msg,
-      });
-      broadcast("alert", { sensor_id: payload.sensor_id, severity: "WARNING", alert_type: "PREDICTIVE", message: msg, timestamp: payload.timestamp });
+      broadcast("alert", { sensor_id: payload.sensor_id, severity: alertSeverity, alert_type: "ANOMALY", anomaly_type: anomalyResult.anomaly_type, message: msg, timestamp: payload.timestamp });
     }
   }
 
